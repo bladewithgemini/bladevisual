@@ -41,24 +41,21 @@ public class BladeVisualsClient implements ClientModInitializer {
     private static int comboCount = 0;
     private static long lastHitTime = 0;
 
-    // Состояния модулей
     public static boolean bladeHudEnabled = true;
     public static boolean targetHudEnabled = true;
     public static boolean fullBrightEnabled = true;
     public static boolean autoSprintEnabled = true;
     public static boolean noHurtCamEnabled = true;
 
-    // Режимы настроек
-    public static int killEffectMode = 2; // 0 = ВЫКЛ, 1 = Молния, 2 = Взрыв, 3 = Молния + Взрыв
-    public static int opacityMode = 0;    // 0 = Стекло 45%, 1 = Ультра 20%, 2 = Средний 75%, 3 = Плотный 90%
-    public static int targetHudStyle = 0; // 0 = Классика, 1 = Минимал, 2 = Анархия/ФТ, 3 = Дуэльный
+    public static int killEffectMode = 2;
+    public static int opacityMode = 0;
+    public static int targetHudStyle = 0;
 
     private static LivingEntity currentTarget = null;
     private static long lastTargetTime = 0;
     private static float animatedHealth = 0f;
     private static double savedGamma = 1.0;
 
-    // Отслеживание жертвы для эффектов при убийстве
     private static LivingEntity lastAttackedEntity = null;
     private static long lastAttackedTime = 0;
     private static final Set<UUID> killedEntities = new HashSet<>();
@@ -104,7 +101,6 @@ public class BladeVisualsClient implements ClientModInitializer {
                 }
             }
 
-            // Проверка убийства цели и запуск выбранного KillEffect
             if (killEffectMode > 0 && client.world != null && lastAttackedEntity != null) {
                 boolean recentlyAttacked = System.currentTimeMillis() - lastAttackedTime < 5000;
                 boolean isDead = lastAttackedEntity.isDead() || lastAttackedEntity.getHealth() <= 0.0f;
@@ -144,10 +140,10 @@ public class BladeVisualsClient implements ClientModInitializer {
 
     public static int getPanelBackgroundColor() {
         int alpha = switch (opacityMode) {
-            case 0 -> 0x73; // Стекло (45%)
-            case 1 -> 0x33; // Ультра (20%)
-            case 2 -> 0xBF; // Средний (75%)
-            default -> 0xE6; // Плотный (90%)
+            case 0 -> 0x73;
+            case 1 -> 0x33;
+            case 2 -> 0xBF;
+            default -> 0xE6;
         };
         return (alpha << 24) | 0x101018;
     }
@@ -157,7 +153,6 @@ public class BladeVisualsClient implements ClientModInitializer {
         double y = target.getY() + (target.getHeight() * 0.5);
         double z = target.getZ();
 
-        // Молния (режимы 1 и 3)
         if (killEffectMode == 1 || killEffectMode == 3) {
             LightningEntity lightning = new LightningEntity(EntityType.LIGHTNING_BOLT, world);
             lightning.refreshPositionAfterTeleport(x, target.getY(), z);
@@ -167,7 +162,6 @@ public class BladeVisualsClient implements ClientModInitializer {
             world.playSound(x, y, z, SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, SoundCategory.WEATHER, 0.7f, 1.0f, false);
         }
 
-        // Взрыв противника (режимы 2 и 3)
         if (killEffectMode == 2 || killEffectMode == 3) {
             world.addParticle(ParticleTypes.EXPLOSION_EMITTER, x, y, z, 0.0, 0.0, 0.0);
 
@@ -237,4 +231,14 @@ public class BladeVisualsClient implements ClientModInitializer {
         int y = 10;
         int width = Math.max(client.textRenderer.getWidth(title), client.textRenderer.getWidth(stats)) + 16;
         int height = 28;
+
+        context.fill(x, y, x + width, y + height, getPanelBackgroundColor());
+        context.fill(x, y, x + 2, y + height, 0xFF00E5FF);
+
+        context.drawTextWithShadow(client.textRenderer, title, x + 8, y + 5, 0xFF00E5FF);
+        context.drawTextWithShadow(client.textRenderer, stats, x + 8, y + 16, 0xFFFFFFFF);
+    }
+
+    private void renderTargetHud(DrawContext context, MinecraftClient client) {
+        if (currentTarget == null || client.player == null) return;
 
