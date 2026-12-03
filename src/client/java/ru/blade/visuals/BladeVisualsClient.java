@@ -239,6 +239,158 @@ public class BladeVisualsClient implements ClientModInitializer {
         context.drawTextWithShadow(client.textRenderer, stats, x + 8, y + 16, 0xFFFFFFFF);
     }
 
-    private void renderTargetHud(DrawContext context, MinecraftClient client) {
+        private void renderTargetHud(DrawContext context, MinecraftClient client) {
         if (currentTarget == null || client.player == null) return;
+
+        int screenWidth = client.getWindow().getScaledWidth();
+        int screenHeight = client.getWindow().getScaledHeight();
+
+        float hp = Math.max(0f, currentTarget.getHealth());
+        float maxHp = Math.max(1f, currentTarget.getMaxHealth());
+        animatedHealth += (hp - animatedHealth) * 0.15f;
+        float healthPercent = Math.min(1.0f, animatedHealth / maxHp);
+        int barColor = healthPercent > 0.5f ? 0xFF00E5FF : (healthPercent > 0.25f ? 0xFFFFB300 : 0xFFFF1744);
+
+        String name = currentTarget.getName().getString();
+        if (name.length() > 14) name = name.substring(0, 14) + "...";
+
+        int boxWidth = (targetHudStyle == 1) ? 110 : (targetHudStyle == 2 ? 165 : 148);
+        int boxHeight = (targetHudStyle == 1) ? 22 : (targetHudStyle == 2 ? 52 : 44);
+        int x = (targetHudStyle == 1) ? (screenWidth / 2) - (boxWidth / 2) : (screenWidth / 2) + 18;
+        int y = (targetHudStyle == 1) ? (screenHeight / 2) + 22 : (screenHeight / 2) + 12;
+
+        context.fill(x, y, x + boxWidth, y + boxHeight, getPanelBackgroundColor());
+        context.fill(x, y, x + 2, y + boxHeight, barColor);
+
+        if (targetHudStyle == 1) {
+            context.drawTextWithShadow(client.textRenderer, name, x + 5, y + 4, 0xFFFFFFFF);
+            String hpStr = String.format("%.1f", hp);
+            context.drawTextWithShadow(client.textRenderer, hpStr, x + boxWidth - client.textRenderer.getWidth(hpStr) - 5, y + 4, barColor);
+            context.fill(x + 4, y + 15, x + boxWidth - 4, y + 18, 0xFF252535);
+            context.fill(x + 4, y + 15, x + 4 + (int) ((boxWidth - 8) * healthPercent), y + 18, barColor);
+            return;
+        }
+
+        if (currentTarget instanceof AbstractClientPlayerEntity targetPlayer) {
+            PlayerSkinDrawer.draw(context, targetPlayer.getSkinTextures(), x + 6, y + 7, 28);
+        } else {
+            context.fill(x + 6, y + 7, x + 34, y + 35, 0xFF252535);
+        }
+
+        context.drawTextWithShadow(client.textRenderer, name, x + 39, y + 6, 0xFFFFFFFF);
+
+        int barX = x + 39;
+        int barY = y + 18;
+        int barWidth = boxWidth - 65;
+        context.fill(barX, barY, barX + barWidth, barY + 6, 0xFF252535);
+        context.fill(barX, barY, barX + (int) (barWidth * healthPercent), barY + 6, barColor);
+
+        if (targetHudStyle == 2) {
+            float dist = client.player.distanceTo(currentTarget);
+            float diff = client.player.getHealth() - hp;
+            String diffText = diff >= 0 ? String.format("§a+%.1f", diff) : String.format("§c%.1f", diff);
+            context.drawTextWithShadow(client.textRenderer, String.format("%.1f HP (%s§f) %.1fm", hp, diffText, dist), barX, y + 26, 0xFFFFFFFF);
+
+            int itemX = x + 6;
+            for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND}) {
+                ItemStack stack = currentTarget.getEquippedStack(slot);
+                if (!stack.isEmpty()) {
+                    context.drawItem(stack, itemX, y + 35);
+                    itemX += 18;
+                }
+            }
+        } else if (targetHudStyle == 3) {
+            String status = client.player.getHealth() >= hp ? "§aПобеждаешь" : "§cОсторожно";
+            context.drawTextWithShadow(client.textRenderer, status + " §7(" + String.format("%.1f", hp) + ")", barX, y + 27, 0xFFFFFFFF);
+            if (!currentTarget.getMainHandStack().isEmpty()) context.drawItem(currentTarget.getMainHandStack(), x + boxWidth - 22, y + 14);
+        } else {
+            context.drawTextWithShadow(client.textRenderer, String.format("%.1f HP", hp), barX, y + 27, 0xFFB0BEC5);
+            if (!currentTarget.getMainHandStack().isEmpty()) context.drawItem(currentTarget.getMainHandStack(), x + boxWidth - 22, y + 14);
+        }
+    }
+    private int getPing(MinecraftClient client) {
+        if (client.getNetworkHandler() == null || client.player == null) return 0;
+        PlayerListEntry entry = client.getNetworkHandler().getPlayerListEntry(client.player.getUuid());
+        return entry != null ? entry.getLatency() : 0;
+    }
+
+    public static class BladeClickGui extends Screen {
+        protected BladeClickGui() { super(Text.literal("BladeVisuals Menu")); }
+
+        @Override
+        protected void init() {
+            int cx = this.width / 2;
+            int y = this.height / 2 - 96;
+
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("NoHurtCam: " + (noHurtCamEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+                noHurtCamEnabled = !noHurtCamEnabled;
+                b.setMessage(Text.literal("NoHurtCam: " + (noHurtCamEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).dimensions(cx - 85, y, 170, 20).build());
+
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("FullBright: " + (fullBrightEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+                fullBrightEnabled = !fullBrightEnabled;
+                b.setMessage(Text.literal("FullBright: " + (fullBrightEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).dimensions(cx - 85, y + 26, 170, 20).build());
+
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("AutoSprint: " + (autoSprintEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+                autoSprintEnabled = !autoSprintEnabled;
+                b.setMessage(Text.literal("AutoSprint: " + (autoSprintEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).dimensions(cx - 85, y + 52, 170, 20).build());
+
+            this.addDrawableChild(ButtonWidget.builder(getKillText(), b -> {
+                killEffectMode = (killEffectMode + 1) % 4;
+                b.setMessage(getKillText());
+            }).dimensions(cx - 85, y + 78, 170, 20).build());
+
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("TargetHUD: " + (targetHudEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+                targetHudEnabled = !targetHudEnabled;
+                b.setMessage(Text.literal("TargetHUD: " + (targetHudEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).dimensions(cx - 85, y + 104, 170, 20).build());
+
+            this.addDrawableChild(ButtonWidget.builder(getStyleText(), b -> {
+                targetHudStyle = (targetHudStyle + 1) % 4;
+                b.setMessage(getStyleText());
+            }).dimensions(cx - 85, y + 130, 170, 20).build());
+
+            this.addDrawableChild(ButtonWidget.builder(Text.literal("Blade HUD: " + (bladeHudEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+                bladeHudEnabled = !bladeHudEnabled;
+                b.setMessage(Text.literal("Blade HUD: " + (bladeHudEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).dimensions(cx - 85, y + 156, 170, 20).build());
+
+            this.addDrawableChild(ButtonWidget.builder(getOpacityText(), b -> {
+                opacityMode = (opacityMode + 1) % 4;
+                b.setMessage(getOpacityText());
+            }).dimensions(cx - 85, y + 182, 170, 20).build());
+        }
+
+        private Text getKillText() {
+            String[] m = {"§cВЫКЛ", "§bМолния", "§6Взрыв", "§eМолния + Взрыв"};
+            return Text.literal("KillEffect: " + m[killEffectMode]);
+        }
+
+        private Text getStyleText() {
+            String[] s = {"§bКлассика", "§bМинимал", "§bАнархия / ФТ", "§bДуэльный"};
+            return Text.literal("Стиль Target: " + s[targetHudStyle]);
+        }
+
+        private Text getOpacityText() {
+            String[] o = {"§bСтекло (45%)", "§bУльтра (20%)", "§bСредний (75%)", "§bПлотный (90%)"};
+            return Text.literal("Фон: " + o[opacityMode]);
+        }
+
+        @Override
+        public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            int cx = this.width / 2;
+            int topY = this.height / 2 - 120;
+            context.fill(cx - 100, topY, cx + 100, topY + 292, getPanelBackgroundColor());
+            context.fill(cx - 100, topY, cx + 100, topY + 2, 0xFF00E5FF);
+            context.drawCenteredTextWithShadow(this.textRenderer, "§b§lBLADE VISUALS §7", cx, topY + 10, 0xFFFFFFFF);
+            super.render(context, mouseX, mouseY, delta);
+        }
+
+        @Override
+        public boolean shouldPause() { return false; }
+    }
+}
+
 
