@@ -190,7 +190,8 @@ public class BladeVisualsClient implements ClientModInitializer {
         }
     }
 
-    private void updateTarget(MinecraftClient) {
+        private void updateTarget(Minecraft client) {
+
         if (client.hitResult != null && client.hitResult.getType() == HitResult.Type.ENTITY) {
             Entity hitEntity = ((EntityHitResult) client.hitResult).getEntity();
             if (hitEntity instanceof Player targetPlayer && targetPlayer != client.player) {
