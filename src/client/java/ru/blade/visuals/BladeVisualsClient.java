@@ -1,35 +1,35 @@
 package ru.blade.visuals;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.PlayerSkinDrawer;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.network.AbstractClientPlayerEntity;
-import net.minecraft.client.network.PlayerListEntry;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.render.RenderTickCounter;
-import net.minecraft.client.util.InputUtil;
-import net.minecraft.client.world.ClientWorld;
-import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityType;
-import net.minecraft.entity.EquipmentSlot;
-import net.minecraft.entity.LightningEntity;
-import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.particle.ParticleTypes;
-import net.minecraft.sound.SoundCategory;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.text.Text;
-import net.minecraft.util.ActionResult;
-import net.minecraft.util.hit.EntityHitResult;
-import net.minecraft.util.hit.HitResult;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.PlayerFaceRenderer;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LightningBolt;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.HashSet;
@@ -60,54 +60,54 @@ public class BladeVisualsClient implements ClientModInitializer {
     private static long lastAttackedTime = 0;
     private static final Set<UUID> killedEntities = new HashSet<>();
 
-    private static KeyBinding guiKey;
+    private static KeyMapping guiKey;
 
     @Override
     public void onInitializeClient() {
-        guiKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+        guiKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.bladevisuals.gui",
-                InputUtil.Type.KEYSYM,
+                InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_RIGHT_SHIFT,
                 "category.bladevisuals"
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            while (guiKey.wasPressed()) {
-                if (client.currentScreen == null) {
+            while (guiKey.consumeClick()) {
+                if (client.screen == null) {
                     client.setScreen(new BladeClickGui());
                 }
             }
 
             if (client.options != null) {
                 if (fullBrightEnabled) {
-                    if (client.options.getGamma().getValue() < 15.0) {
-                        savedGamma = client.options.getGamma().getValue();
-                        client.options.getGamma().setValue(16.0);
+                    if (client.options.gamma().get() < 15.0) {
+                        savedGamma = client.options.gamma().get();
+                        client.options.gamma().set(16.0);
                     }
-                } else if (client.options.getGamma().getValue() > 1.0) {
-                    client.options.getGamma().setValue(savedGamma);
+                } else if (client.options.gamma().get() > 1.0) {
+                    client.options.gamma().set(savedGamma);
                 }
             }
 
             if (autoSprintEnabled && client.player != null && client.options != null) {
-                boolean pressingForward = client.options.forwardKey.isPressed();
-                boolean canSprint = !client.player.isSneaking()
+                boolean pressingForward = client.options.keyUp.isDown();
+                boolean canSprint = !client.player.isShiftKeyDown()
                         && !client.player.isUsingItem()
                         && !client.player.horizontalCollision
-                        && client.player.getHungerManager().getFoodLevel() > 6;
+                        && client.player.getFoodData().getFoodLevel() > 6;
 
                 if (pressingForward && canSprint) {
                     client.player.setSprinting(true);
                 }
             }
 
-            if (killEffectMode > 0 && client.world != null && lastAttackedEntity != null) {
+            if (killEffectMode > 0 && client.level != null && lastAttackedEntity != null) {
                 boolean recentlyAttacked = System.currentTimeMillis() - lastAttackedTime < 5000;
-                boolean isDead = lastAttackedEntity.isDead() || lastAttackedEntity.getHealth() <= 0.0f;
+                boolean isDead = lastAttackedEntity.isDeadOrDying() || lastAttackedEntity.getHealth() <= 0.0f;
 
-                if (recentlyAttacked && isDead && !killedEntities.contains(lastAttackedEntity.getUuid())) {
-                    killedEntities.add(lastAttackedEntity.getUuid());
-                    triggerKillEffect(client.world, lastAttackedEntity);
+                if (recentlyAttacked && isDead && !killedEntities.contains(lastAttackedEntity.getUUID())) {
+                    killedEntities.add(lastAttackedEntity.getUUID());
+                    triggerKillEffect(client.level, lastAttackedEntity);
                     lastAttackedEntity = null;
                 } else if (!recentlyAttacked) {
                     lastAttackedEntity = null;
@@ -120,7 +120,7 @@ public class BladeVisualsClient implements ClientModInitializer {
         });
 
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
-            if (world.isClient && player == MinecraftClient.getInstance().player) {
+            if (world.isClientSide && player == Minecraft.getInstance().player) {
                 comboCount++;
                 lastHitTime = System.currentTimeMillis();
 
@@ -132,7 +132,7 @@ public class BladeVisualsClient implements ClientModInitializer {
                     lastAttackedTime = System.currentTimeMillis();
                 }
             }
-            return ActionResult.PASS;
+            return InteractionResult.PASS;
         });
 
         HudRenderCallback.EVENT.register(this::renderAllHuds);
@@ -148,59 +148,52 @@ public class BladeVisualsClient implements ClientModInitializer {
         return (alpha << 24) | 0x101018;
     }
 
-    private void triggerKillEffect(ClientWorld world, Entity target) {
+    private void triggerKillEffect(ClientLevel level, Entity target) {
         double x = target.getX();
-        double y = target.getY() + (target.getHeight() * 0.5);
+        double y = target.getY() + (target.getBbHeight() * 0.5);
         double z = target.getZ();
 
         if (killEffectMode == 1 || killEffectMode == 3) {
-            LightningEntity lightning = new LightningEntity(EntityType.LIGHTNING_BOLT, world);
-            lightning.refreshPositionAfterTeleport(x, target.getY(), z);
-            lightning.setCosmetic(true);
-            world.addEntity(lightning);
-
-            world.playSound(x, y, z, SoundEvents.ENTITY_LIGHTNING_BOLT_THUNDER, SoundCategory.WEATHER, 0.7f, 1.0f, false);
+            LightningBolt lightning = new LightningBolt(EntityType.LIGHTNING_BOLT, level);
+            lightning.moveTo(x, target.getY(), z);
+            lightning.setVisualOnly(true);
+            level.addEntity(lightning);
+            level.playLocalSound(x, y, z, SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.WEATHER, 0.7f, 1.0f, false);
         }
 
         if (killEffectMode == 2 || killEffectMode == 3) {
-            world.addParticle(ParticleTypes.EXPLOSION_EMITTER, x, y, z, 0.0, 0.0, 0.0);
-
+            level.addParticle(ParticleTypes.EXPLOSION_EMITTER, x, y, z, 0.0, 0.0, 0.0);
             for (int i = 0; i < 28; i++) {
-                double vx = (world.random.nextDouble() - 0.5) * 0.65;
-                double vy = (world.random.nextDouble() * 0.45) + 0.1;
-                double vz = (world.random.nextDouble() - 0.5) * 0.65;
-                world.addParticle(ParticleTypes.FLAME, x, y, z, vx, vy, vz);
+                double vx = (level.random.nextDouble() - 0.5) * 0.65;
+                double vy = (level.random.nextDouble() * 0.45) + 0.1;
+                double vz = (level.random.nextDouble() - 0.5) * 0.65;
+                level.addParticle(ParticleTypes.FLAME, x, y, z, vx, vy, vz);
             }
-
             for (int i = 0; i < 14; i++) {
-                double vx = (world.random.nextDouble() - 0.5) * 0.5;
-                double vy = world.random.nextDouble() * 0.4;
-                double vz = (world.random.nextDouble() - 0.5) * 0.5;
-                world.addParticle(ParticleTypes.LAVA, x, y, z, vx, vy, vz);
+                double vx = (level.random.nextDouble() - 0.5) * 0.5;
+                double vy = level.random.nextDouble() * 0.4;
+                double vz = (level.random.nextDouble() - 0.5) * 0.5;
+                level.addParticle(ParticleTypes.LAVA, x, y, z, vx, vy, vz);
             }
-
-            world.playSound(x, y, z, SoundEvents.ENTITY_GENERIC_EXPLODE.value(), SoundCategory.PLAYERS, 0.85f, 1.05f, false);
+            level.playLocalSound(x, y, z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 0.85f, 1.05f, false);
         }
     }
 
-    private void renderAllHuds(DrawContext context, RenderTickCounter tickCounter) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || client.options.hudHidden) return;
+    private void renderAllHuds(GuiGraphics gui, DeltaTracker deltaTracker) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player == null || client.options.hideGui) return;
 
-        if (bladeHudEnabled) {
-            renderBladeHud(context, client);
-        }
-
+        if (bladeHudEnabled) renderBladeHud(gui, client);
         if (targetHudEnabled) {
             updateTarget(client);
-            renderTargetHud(context, client);
+            renderTargetHud(gui, client);
         }
     }
 
     private void updateTarget(MinecraftClient client) {
-        if (client.crosshairTarget != null && client.crosshairTarget.getType() == HitResult.Type.ENTITY) {
-            Entity hitEntity = ((EntityHitResult) client.crosshairTarget).getEntity();
-            if (hitEntity instanceof PlayerEntity targetPlayer && targetPlayer != client.player) {
+        if (client.hitResult != null && client.hitResult.getType() == HitResult.Type.ENTITY) {
+            Entity hitEntity = ((EntityHitResult) client.hitResult).getEntity();
+            if (hitEntity instanceof Player targetPlayer && targetPlayer != client.player) {
                 currentTarget = targetPlayer;
                 lastTargetTime = System.currentTimeMillis();
             }
@@ -215,12 +208,10 @@ public class BladeVisualsClient implements ClientModInitializer {
         }
     }
 
-    private void renderBladeHud(DrawContext context, MinecraftClient client) {
-        if (System.currentTimeMillis() - lastHitTime > 3500) {
-            comboCount = 0;
-        }
+    private void renderBladeHud(GuiGraphics gui, Minecraft client) {
+        if (System.currentTimeMillis() - lastHitTime > 3500) comboCount = 0;
 
-        int fps = client.getCurrentFps();
+        int fps = client.getFps();
         int ping = getPing(client);
         String sprintStatus = autoSprintEnabled ? "SPRINT: ON" : "SPRINT: OFF";
 
@@ -229,21 +220,20 @@ public class BladeVisualsClient implements ClientModInitializer {
 
         int x = 10;
         int y = 10;
-        int width = Math.max(client.textRenderer.getWidth(title), client.textRenderer.getWidth(stats)) + 16;
+        int width = Math.max(client.font.width(title), client.font.width(stats)) + 16;
         int height = 28;
 
-        context.fill(x, y, x + width, y + height, getPanelBackgroundColor());
-        context.fill(x, y, x + 2, y + height, 0xFF00E5FF);
+        gui.fill(x, y, x + width, y + height, getPanelBackgroundColor());
+        gui.fill(x, y, x + 2, y + height, 0xFF00E5FF);
 
-        context.drawTextWithShadow(client.textRenderer, title, x + 8, y + 5, 0xFF00E5FF);
-        context.drawTextWithShadow(client.textRenderer, stats, x + 8, y + 16, 0xFFFFFFFF);
+        gui.drawString(client.font, title, x + 8, y + 5, 0xFF00E5FF, true);
+        gui.drawString(client.font, stats, x + 8, y + 16, 0xFFFFFFFF, true);
     }
-
-        private void renderTargetHud(DrawContext context, MinecraftClient client) {
+    private void renderTargetHud(GuiGraphics gui, Minecraft client) {
         if (currentTarget == null || client.player == null) return;
 
-        int screenWidth = client.getWindow().getScaledWidth();
-        int screenHeight = client.getWindow().getScaledHeight();
+        int screenWidth = client.getWindow().getGuiScaledWidth();
+        int screenHeight = client.getWindow().getGuiScaledHeight();
 
         float hp = Math.max(0f, currentTarget.getHealth());
         float maxHp = Math.max(1f, currentTarget.getMaxHealth());
@@ -259,138 +249,137 @@ public class BladeVisualsClient implements ClientModInitializer {
         int x = (targetHudStyle == 1) ? (screenWidth / 2) - (boxWidth / 2) : (screenWidth / 2) + 18;
         int y = (targetHudStyle == 1) ? (screenHeight / 2) + 22 : (screenHeight / 2) + 12;
 
-        context.fill(x, y, x + boxWidth, y + boxHeight, getPanelBackgroundColor());
-        context.fill(x, y, x + 2, y + boxHeight, barColor);
+        gui.fill(x, y, x + boxWidth, y + boxHeight, getPanelBackgroundColor());
+        gui.fill(x, y, x + 2, y + boxHeight, barColor);
 
         if (targetHudStyle == 1) {
-            context.drawTextWithShadow(client.textRenderer, name, x + 5, y + 4, 0xFFFFFFFF);
+            gui.drawString(client.font, name, x + 5, y + 4, 0xFFFFFFFF, true);
             String hpStr = String.format("%.1f", hp);
-            context.drawTextWithShadow(client.textRenderer, hpStr, x + boxWidth - client.textRenderer.getWidth(hpStr) - 5, y + 4, barColor);
-            context.fill(x + 4, y + 15, x + boxWidth - 4, y + 18, 0xFF252535);
-            context.fill(x + 4, y + 15, x + 4 + (int) ((boxWidth - 8) * healthPercent), y + 18, barColor);
+            gui.drawString(client.font, hpStr, x + boxWidth - client.font.width(hpStr) - 5, y + 4, barColor, true);
+            gui.fill(x + 4, y + 15, x + boxWidth - 4, y + 18, 0xFF252535);
+            gui.fill(x + 4, y + 15, x + 4 + (int) ((boxWidth - 8) * healthPercent), y + 18, barColor);
             return;
         }
 
-        if (currentTarget instanceof AbstractClientPlayerEntity targetPlayer) {
-            PlayerSkinDrawer.draw(context, targetPlayer.getSkinTextures(), x + 6, y + 7, 28);
+        if (currentTarget instanceof AbstractClientPlayer targetPlayer) {
+            PlayerFaceRenderer.draw(gui, targetPlayer.getSkin(), x + 6, y + 7, 28);
         } else {
-            context.fill(x + 6, y + 7, x + 34, y + 35, 0xFF252535);
+            gui.fill(x + 6, y + 7, x + 34, y + 35, 0xFF252535);
         }
 
-        context.drawTextWithShadow(client.textRenderer, name, x + 39, y + 6, 0xFFFFFFFF);
+        gui.drawString(client.font, name, x + 39, y + 6, 0xFFFFFFFF, true);
 
         int barX = x + 39;
         int barY = y + 18;
         int barWidth = boxWidth - 65;
-        context.fill(barX, barY, barX + barWidth, barY + 6, 0xFF252535);
-        context.fill(barX, barY, barX + (int) (barWidth * healthPercent), barY + 6, barColor);
+        gui.fill(barX, barY, barX + barWidth, barY + 6, 0xFF252535);
+        gui.fill(barX, barY, barX + (int) (barWidth * healthPercent), barY + 6, barColor);
 
         if (targetHudStyle == 2) {
             float dist = client.player.distanceTo(currentTarget);
             float diff = client.player.getHealth() - hp;
             String diffText = diff >= 0 ? String.format("§a+%.1f", diff) : String.format("§c%.1f", diff);
-            context.drawTextWithShadow(client.textRenderer, String.format("%.1f HP (%s§f) %.1fm", hp, diffText, dist), barX, y + 26, 0xFFFFFFFF);
+            gui.drawString(client.font, String.format("%.1f HP (%s§f) %.1fm", hp, diffText, dist), barX, y + 26, 0xFFFFFFFF, true);
 
             int itemX = x + 6;
             for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND}) {
-                ItemStack stack = currentTarget.getEquippedStack(slot);
+                ItemStack stack = currentTarget.getItemBySlot(slot);
                 if (!stack.isEmpty()) {
-                    context.drawItem(stack, itemX, y + 35);
+                    gui.renderItem(stack, itemX, y + 35);
                     itemX += 18;
                 }
             }
         } else if (targetHudStyle == 3) {
             String status = client.player.getHealth() >= hp ? "§aПобеждаешь" : "§cОсторожно";
-            context.drawTextWithShadow(client.textRenderer, status + " §7(" + String.format("%.1f", hp) + ")", barX, y + 27, 0xFFFFFFFF);
-            if (!currentTarget.getMainHandStack().isEmpty()) context.drawItem(currentTarget.getMainHandStack(), x + boxWidth - 22, y + 14);
+            gui.drawString(client.font, status + " §7(" + String.format("%.1f", hp) + ")", barX, y + 27, 0xFFFFFFFF, true);
+            if (!currentTarget.getMainHandItem().isEmpty()) gui.renderItem(currentTarget.getMainHandItem(), x + boxWidth - 22, y + 14);
         } else {
-            context.drawTextWithShadow(client.textRenderer, String.format("%.1f HP", hp), barX, y + 27, 0xFFB0BEC5);
-            if (!currentTarget.getMainHandStack().isEmpty()) context.drawItem(currentTarget.getMainHandStack(), x + boxWidth - 22, y + 14);
+            gui.drawString(client.font, String.format("%.1f HP", hp), barX, y + 27, 0xFFB0BEC5, true);
+            if (!currentTarget.getMainHandItem().isEmpty()) gui.renderItem(currentTarget.getMainHandItem(), x + boxWidth - 22, y + 14);
         }
     }
-    private int getPing(MinecraftClient client) {
-        if (client.getNetworkHandler() == null || client.player == null) return 0;
-        PlayerListEntry entry = client.getNetworkHandler().getPlayerListEntry(client.player.getUuid());
+
+    private int getPing(Minecraft client) {
+        if (client.getConnection() == null || client.player == null) return 0;
+        PlayerInfo entry = client.getConnection().getPlayerInfo(client.player.getUUID());
         return entry != null ? entry.getLatency() : 0;
     }
 
     public static class BladeClickGui extends Screen {
-        protected BladeClickGui() { super(Text.literal("BladeVisuals Menu")); }
+        protected BladeClickGui() { super(Component.literal("BladeVisuals Menu")); }
 
         @Override
         protected void init() {
             int cx = this.width / 2;
             int y = this.height / 2 - 96;
 
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("NoHurtCam: " + (noHurtCamEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+            this.addRenderableWidget(Button.builder(Component.literal("NoHurtCam: " + (noHurtCamEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
                 noHurtCamEnabled = !noHurtCamEnabled;
-                b.setMessage(Text.literal("NoHurtCam: " + (noHurtCamEnabled ? "§aВКЛ" : "§cВЫКЛ")));
-            }).dimensions(cx - 85, y, 170, 20).build());
+                b.setMessage(Component.literal("NoHurtCam: " + (noHurtCamEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).bounds(cx - 85, y, 170, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("FullBright: " + (fullBrightEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+            this.addRenderableWidget(Button.builder(Component.literal("FullBright: " + (fullBrightEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
                 fullBrightEnabled = !fullBrightEnabled;
-                b.setMessage(Text.literal("FullBright: " + (fullBrightEnabled ? "§aВКЛ" : "§cВЫКЛ")));
-            }).dimensions(cx - 85, y + 26, 170, 20).build());
+                b.setMessage(Component.literal("FullBright: " + (fullBrightEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).bounds(cx - 85, y + 26, 170, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("AutoSprint: " + (autoSprintEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+            this.addRenderableWidget(Button.builder(Component.literal("AutoSprint: " + (autoSprintEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
                 autoSprintEnabled = !autoSprintEnabled;
-                b.setMessage(Text.literal("AutoSprint: " + (autoSprintEnabled ? "§aВКЛ" : "§cВЫКЛ")));
-            }).dimensions(cx - 85, y + 52, 170, 20).build());
+                b.setMessage(Component.literal("AutoSprint: " + (autoSprintEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).bounds(cx - 85, y + 52, 170, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(getKillText(), b -> {
+            this.addRenderableWidget(Button.builder(getKillText(), b -> {
                 killEffectMode = (killEffectMode + 1) % 4;
                 b.setMessage(getKillText());
-            }).dimensions(cx - 85, y + 78, 170, 20).build());
+            }).bounds(cx - 85, y + 78, 170, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("TargetHUD: " + (targetHudEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+            this.addRenderableWidget(Button.builder(Component.literal("TargetHUD: " + (targetHudEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
                 targetHudEnabled = !targetHudEnabled;
-                b.setMessage(Text.literal("TargetHUD: " + (targetHudEnabled ? "§aВКЛ" : "§cВЫКЛ")));
-            }).dimensions(cx - 85, y + 104, 170, 20).build());
+                b.setMessage(Component.literal("TargetHUD: " + (targetHudEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).bounds(cx - 85, y + 104, 170, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(getStyleText(), b -> {
+            this.addRenderableWidget(Button.builder(getStyleText(), b -> {
                 targetHudStyle = (targetHudStyle + 1) % 4;
                 b.setMessage(getStyleText());
-            }).dimensions(cx - 85, y + 130, 170, 20).build());
+            }).bounds(cx - 85, y + 130, 170, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(Text.literal("Blade HUD: " + (bladeHudEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+            this.addRenderableWidget(Button.builder(Component.literal("Blade HUD: " + (bladeHudEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> {
                 bladeHudEnabled = !bladeHudEnabled;
-                b.setMessage(Text.literal("Blade HUD: " + (bladeHudEnabled ? "§aВКЛ" : "§cВЫКЛ")));
-            }).dimensions(cx - 85, y + 156, 170, 20).build());
+                b.setMessage(Component.literal("Blade HUD: " + (bladeHudEnabled ? "§aВКЛ" : "§cВЫКЛ")));
+            }).bounds(cx - 85, y + 156, 170, 20).build());
 
-            this.addDrawableChild(ButtonWidget.builder(getOpacityText(), b -> {
+            this.addRenderableWidget(Button.builder(getOpacityText(), b -> {
                 opacityMode = (opacityMode + 1) % 4;
                 b.setMessage(getOpacityText());
-            }).dimensions(cx - 85, y + 182, 170, 20).build());
+            }).bounds(cx - 85, y + 182, 170, 20).build());
         }
 
-        private Text getKillText() {
+        private Component getKillText() {
             String[] m = {"§cВЫКЛ", "§bМолния", "§6Взрыв", "§eМолния + Взрыв"};
-            return Text.literal("KillEffect: " + m[killEffectMode]);
+            return Component.literal("KillEffect: " + m[killEffectMode]);
         }
 
-        private Text getStyleText() {
+        private Component getStyleText() {
             String[] s = {"§bКлассика", "§bМинимал", "§bАнархия / ФТ", "§bДуэльный"};
-            return Text.literal("Стиль Target: " + s[targetHudStyle]);
+            return Component.literal("Стиль Target: " + s[targetHudStyle]);
         }
 
-        private Text getOpacityText() {
+        private Component getOpacityText() {
             String[] o = {"§bСтекло (45%)", "§bУльтра (20%)", "§bСредний (75%)", "§bПлотный (90%)"};
-            return Text.literal("Фон: " + o[opacityMode]);
+            return Component.literal("Фон: " + o[opacityMode]);
         }
 
         @Override
-        public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        public void render(GuiGraphics gui, int mouseX, int mouseY, float delta) {
             int cx = this.width / 2;
             int topY = this.height / 2 - 120;
-            context.fill(cx - 100, topY, cx + 100, topY + 292, getPanelBackgroundColor());
-            context.fill(cx - 100, topY, cx + 100, topY + 2, 0xFF00E5FF);
-            context.drawCenteredTextWithShadow(this.textRenderer, "§b§lBLADE VISUALS §7", cx, topY + 10, 0xFFFFFFFF);
-            super.render(context, mouseX, mouseY, delta);
+            gui.fill(cx - 100, topY, cx + 100, topY + 292, getPanelBackgroundColor());
+            gui.fill(cx - 100, topY, cx + 100, topY + 2, 0xFF00E5FF);
+            gui.drawCenteredString(this.font, "§b§lBLADE VISUALS §7", cx, topY + 10, 0xFFFFFFFF);
+            super.render(gui, mouseX, mouseY, delta);
         }
 
         @Override
-        public boolean shouldPause() { return false; }
+        public boolean isPauseScreen() { return false; }
     }
 }
-
-
